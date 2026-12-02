@@ -73,8 +73,13 @@ function Package {
         throw 'InnoSetup install script not found. Run the build script or the CMake build and install procedures first.'
     }
 
-    Copy-Item -Path "${ProjectRoot}/release/${Configuration}/${ProductName}/bin" -Destination "${ProjectRoot}/release/Package/obs-plugins" -Recurse
-    Copy-Item -Path "${ProjectRoot}/release/${Configuration}/${ProductName}/data" -Destination "${ProjectRoot}/release/Package/data/obs-plugins/${ProductName}" -Recurse
+    $PackageDir = "${ProjectRoot}/release/Package"
+    $PortableDir = "${ProjectRoot}/release/Portable"
+    Remove-Item -Recurse -Force @($PackageDir, $PortableDir) -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path "${PackageDir}/${ProductName}" | Out-Null
+    Copy-Item -Path "${ProjectRoot}/release/${Configuration}/${ProductName}/*" -Destination "${PackageDir}/${ProductName}" -Recurse -Force
+    New-Item -ItemType Directory -Force -Path "${PortableDir}/plugins" | Out-Null
+    Copy-Item -Path "${ProjectRoot}/release/${Configuration}/${ProductName}" -Destination "${PortableDir}/plugins" -Recurse -Force
     Copy-Item "${IsccFile}" -Destination "${ProjectRoot}/release"
     Copy-Item "${ProjectRoot}/media/icon.ico" -Destination "${ProjectRoot}/release"
 
@@ -94,7 +99,7 @@ function Package {
     Compress-Archive -Force @CompressArgs
 
     $CompressArgs = @{
-        Path = (Get-ChildItem -Path "${ProjectRoot}/release/Package" -Exclude "${OutputName}*.*")
+        Path = (Get-ChildItem -Path "${PortableDir}" -Exclude "${OutputName}*.*")
         CompressionLevel = 'Optimal'
         DestinationPath = "${ProjectRoot}/release/${OutputName}.zip"
         Verbose = ($Env:CI -ne $null)

@@ -1,7 +1,7 @@
 {
     "display_name": "Draw",
     "id": "172dd99a-684e-4247-83cd-1b7235892a86",
-    "version": "0.3.3",
+    "version": "0.3.4",
     "authors": ["Exeldro"],
     "name": "draw-dock",
     "description": "Draw on your stream.",
