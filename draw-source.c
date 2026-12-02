@@ -4,13 +4,25 @@
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <util/deque.h>
-#include <util/platform.h>
 
-#ifdef _WIN32
-#include <windows.h>
+#if LIBOBS_API_MAJOR_VER >= 33
+typedef gs_image_file_ex_t draw_image_file_t;
+
+#define draw_image_file_alloc() bzalloc(sizeof(draw_image_file_t))
+#define draw_image_file_free(image) gs_image_file_ex_free(image)
+#define draw_image_file_init(image, file, alpha_mode) gs_image_file_ex_init(image, file, alpha_mode)
+#define draw_image_file_init_texture(image) gs_image_file_ex_init_texture(image)
+#define draw_image_file_tick(image, elapsed_time) gs_image_file_ex_tick(image, elapsed_time)
+#define draw_image_file_update_texture(image) gs_image_file_ex_update_texture(image)
 #else
-#include <dlfcn.h>
-#include <sys/time.h>
+typedef gs_image_file4_t draw_image_file_t;
+
+#define draw_image_file_alloc() bzalloc(sizeof(draw_image_file_t))
+#define draw_image_file_free(image) gs_image_file4_free(image)
+#define draw_image_file_init(image, file, alpha_mode) gs_image_file4_init(image, file, alpha_mode)
+#define draw_image_file_init_texture(image) gs_image_file4_init_texture(image)
+#define draw_image_file_tick(image, elapsed_time) gs_image_file4_tick(image, elapsed_time)
+#define draw_image_file_update_texture(image) gs_image_file4_update_texture(image)
 #endif
 
 struct draw_source {
@@ -56,7 +68,7 @@ struct draw_source {
 
 	uint32_t tool;
 	char *tool_image_path;
-	struct image_file *tool_image;
+	draw_image_file_t *tool_image;
 	struct vec4 tool_color;
 	float tool_size;
 	float tablet_factor;
@@ -65,65 +77,11 @@ struct draw_source {
 	float cursor_size;
 	float cursor_hide;
 	char *cursor_image_path;
-	struct image_file *cursor_image;
+	draw_image_file_t *cursor_image;
 	uint64_t last_tick;
 	bool clear_on_transition;
 	float since_last_move;
 };
-
-struct image_file {
-	gs_texture_t *texture;
-	enum gs_color_format format;
-	uint32_t cx;
-	uint32_t cy;
-	bool is_animated_gif;
-	bool frame_updated;
-	bool loaded;
-};
-
-void *(*gs_image_file_create_func)() = NULL;
-void (*gs_image_file_free_func)(struct image_file *image) = NULL;
-void (*gs_image_file_init_func)(struct image_file *image, const char *file, enum gs_image_alpha_mode alpha_mode) = NULL;
-void (*gs_image_file_init_texture_func)(struct image_file *image) = NULL;
-bool (*gs_image_file_tick_func)(struct image_file *image, uint64_t elapsed_time_ns) = NULL;
-void (*gs_image_file_update_texture_func)(struct image_file *image) = NULL;
-
-void *gs_image_file4_create()
-{
-	return bzalloc(41336); //sizeof(gs_image_file4_t)
-}
-
-void *gs_image_file_ex_create()
-{
-	return bzalloc(72); //sizeof(gs_image_file_ex_t));
-}
-
-void load_gs_image_functions()
-{
-#ifdef _WIN32
-	void *dl = os_dlopen("obs");
-#else
-	void *dl = dlopen(NULL, RTLD_LAZY);
-#endif
-	if (dl) {
-		if (obs_get_version() >= MAKE_SEMANTIC_VERSION(33, 0, 0)) {
-			gs_image_file_create_func = gs_image_file_ex_create;
-			gs_image_file_free_func = os_dlsym(dl, "gs_image_file_ex_free");
-			gs_image_file_init_func = os_dlsym(dl, "gs_image_file_ex_init");
-			gs_image_file_init_texture_func = os_dlsym(dl, "gs_image_file_ex_init_texture");
-			gs_image_file_tick_func = os_dlsym(dl, "gs_image_file_ex_tick");
-			gs_image_file_update_texture_func = os_dlsym(dl, "gs_image_file_ex_update_texture");
-		} else {
-			gs_image_file_create_func = gs_image_file4_create;
-			gs_image_file_free_func = os_dlsym(dl, "gs_image_file4_free");
-			gs_image_file_init_func = os_dlsym(dl, "gs_image_file4_init");
-			gs_image_file_init_texture_func = os_dlsym(dl, "gs_image_file4_init_texture");
-			gs_image_file_tick_func = os_dlsym(dl, "gs_image_file4_tick");
-			gs_image_file_update_texture_func = os_dlsym(dl, "gs_image_file4_update_texture");
-		}
-		os_dlclose(dl);
-	}
-}
 
 const char *ds_get_name(void *data)
 {
@@ -456,7 +414,7 @@ static void ds_destroy(void *data)
 			graphics = true;
 			obs_enter_graphics();
 		}
-		gs_image_file_free_func(context->tool_image);
+		draw_image_file_free(context->tool_image);
 		bfree(context->tool_image);
 	}
 	if (context->cursor_image) {
@@ -464,7 +422,7 @@ static void ds_destroy(void *data)
 			graphics = true;
 			obs_enter_graphics();
 		}
-		gs_image_file_free_func(context->cursor_image);
+		draw_image_file_free(context->cursor_image);
 		bfree(context->cursor_image);
 	}
 	if (graphics)
@@ -672,29 +630,24 @@ static void ds_update(void *data, obs_data_t *settings)
 				bfree(context->cursor_image_path);
 			context->cursor_image_path = bstrdup(cursor_image_path);
 			if (!context->cursor_image) {
-				if (gs_image_file_create_func)
-					context->cursor_image = gs_image_file_create_func();
+				context->cursor_image = draw_image_file_alloc();
 			} else {
 				obs_enter_graphics();
-				gs_image_file_free_func(context->cursor_image);
+				draw_image_file_free(context->cursor_image);
 				obs_leave_graphics();
 			}
-			if (gs_image_file_init_func)
-				gs_image_file_init_func(context->cursor_image, cursor_image_path, GS_IMAGE_ALPHA_PREMULTIPLY_SRGB);
+			draw_image_file_init(context->cursor_image, cursor_image_path,
+					     GS_IMAGE_ALPHA_PREMULTIPLY_SRGB);
 			// : GS_IMAGE_ALPHA_PREMULTIPLY);
 
-			if (gs_image_file_init_texture_func) {
-				obs_enter_graphics();
-				gs_image_file_init_texture_func(context->cursor_image);
-				obs_leave_graphics();
-			}
-		}
-	} else if (context->cursor_image) {
-		if (gs_image_file_free_func) {
 			obs_enter_graphics();
-			gs_image_file_free_func(context->cursor_image);
+			draw_image_file_init_texture(context->cursor_image);
 			obs_leave_graphics();
 		}
+	} else if (context->cursor_image) {
+		obs_enter_graphics();
+		draw_image_file_free(context->cursor_image);
+		obs_leave_graphics();
 		bfree(context->cursor_image);
 		context->cursor_image = NULL;
 		if (context->cursor_image_path) {
@@ -710,29 +663,24 @@ static void ds_update(void *data, obs_data_t *settings)
 				bfree(context->tool_image_path);
 			context->tool_image_path = bstrdup(tool_image_path);
 			if (!context->tool_image) {
-				if (gs_image_file_create_func)
-					context->tool_image = gs_image_file_create_func();
-			} else if (gs_image_file_free_func) {
+				context->tool_image = draw_image_file_alloc();
+			} else {
 				obs_enter_graphics();
-				gs_image_file_free_func(context->tool_image);
+				draw_image_file_free(context->tool_image);
 				obs_leave_graphics();
 			}
-			if (gs_image_file_init_func)
-				gs_image_file_init_func(context->tool_image, tool_image_path, GS_IMAGE_ALPHA_PREMULTIPLY_SRGB);
+			draw_image_file_init(context->tool_image, tool_image_path,
+					     GS_IMAGE_ALPHA_PREMULTIPLY_SRGB);
 			// : GS_IMAGE_ALPHA_PREMULTIPLY);
 
-			if (gs_image_file_init_texture_func) {
-				obs_enter_graphics();
-				gs_image_file_init_texture_func(context->tool_image);
-				obs_leave_graphics();
-			}
-		}
-	} else if (context->tool_image) {
-		if (gs_image_file_free_func) {
 			obs_enter_graphics();
-			gs_image_file_free_func(context->tool_image);
+			draw_image_file_init_texture(context->tool_image);
 			obs_leave_graphics();
 		}
+	} else if (context->tool_image) {
+		obs_enter_graphics();
+		draw_image_file_free(context->tool_image);
+		obs_leave_graphics();
 		bfree(context->tool_image);
 		context->tool_image = NULL;
 		if (context->tool_image_path) {
@@ -862,10 +810,9 @@ static void ds_video_tick(void *data, float seconds)
 
 	if (ds->last_tick && ds->cursor_image && ds->cursor_image->is_animated_gif) {
 		uint64_t elapsed = frame_time - ds->last_tick;
-		if (gs_image_file_tick_func && gs_image_file_tick_func(ds->cursor_image, elapsed) &&
-		    gs_image_file_update_texture_func) {
+		if (draw_image_file_tick(ds->cursor_image, elapsed)) {
 			obs_enter_graphics();
-			gs_image_file_update_texture_func(ds->cursor_image);
+			draw_image_file_update_texture(ds->cursor_image);
 			obs_leave_graphics();
 		}
 	}

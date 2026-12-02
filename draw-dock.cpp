@@ -29,8 +29,6 @@ static DrawDock *draw_dock = nullptr;
 
 MODULE_EXTERN struct obs_source_info draw_source_info;
 
-MODULE_EXTERN void load_gs_image_functions();
-
 bool obs_module_load()
 {
 	blog(LOG_INFO, "[Draw Dock] loaded version %s", PROJECT_VERSION);
@@ -40,7 +38,6 @@ bool obs_module_load()
 	draw_dock = new DrawDock(main_window);
 	obs_frontend_add_dock_by_id("DrawDock", obs_module_text("DrawDock"), draw_dock);
 	obs_frontend_pop_ui_translation();
-	load_gs_image_functions();
 
 	return true;
 }
